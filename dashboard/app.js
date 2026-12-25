@@ -2,7 +2,8 @@
    States: setup (choose folders) -> running (live sort) -> done (results, replay).
    ?demo   the fake camera roll in demo/      ?d=20  replay length in seconds      ?auto  replay by itself */
 const params = new URLSearchParams(location.search);
-const DEMO = params.has("demo");
+const BROWSER = window.photoSorter || null;
+const DEMO = !BROWSER && params.has("demo");
 const BASE = DEMO ? "demo/" : "data/";
 const REPLAY_MS = (+params.get("d") || 12) * 1000;
 const TOKENS_PER_FILE = 980;
@@ -75,12 +76,16 @@ const stats = { photos: 0, videos: 0, dupes: 0, saved: 0 };
 
 async function api(path, body) {
   if (DEMO) { toast("This is the demo. Run ./start.sh to sort your own photos."); throw new Error("demo"); }
+  if (BROWSER) {
+    try { return await BROWSER.api(path, body); }
+    catch (error) { toast(error.message); throw error; }
+  }
   const r = await fetch(path, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : { cache: "no-store" });
   const j = await r.json();
   if (j && j.error) { toast(j.error); throw new Error(j.error); }
   return j;
 }
-const getJSON = f => fetch(BASE + f, { cache: "no-store" }).then(r => r.ok ? r.json() : null).catch(() => null);
+const getJSON = f => BROWSER ? BROWSER.readJSON(f) : fetch(BASE + f, { cache: "no-store" }).then(r => r.ok ? r.json() : null).catch(() => null);
 
 function setCats(c) {
   cats = c || [];
@@ -93,7 +98,7 @@ async function loadLibrary(withLabels) {
   dupeIds = new Set((dupes || []).flatMap(g => g.dupes));
   labels = withLabels && lab ? lab : {};
   items = (inv || []).map(r => ({ ...r, cat: labels[r.id], dupe: dupeIds.has(r.id),
-    mini: `${BASE}mini/${r.id}.jpg`, src: `${BASE}thumbs/${r.id}.jpg` }));
+    mini: r.mini || `${BASE}mini/${r.id}.jpg`, src: r.src || `${BASE}thumbs/${r.id}.jpg` }));
   byId = Object.fromEntries(items.map(it => [it.id, it]));
   return { inv, lab, src };
 }
@@ -113,7 +118,7 @@ function setHeader() {
   $("source").textContent = src ? tilde(src) + (S.limit && mode !== "setup" ? ` · sample of ${fmt(S.limit)}` : "") : "";
   $("total").hidden = !items.length || mode === "setup";
   $("total").textContent = fmt(items.length);
-  $("btnOpen").hidden = S.hosted || !(mode === "done" && S.sorted);
+  $("btnOpen").hidden = !(mode === "done" && S.sorted) || (S.hosted && !(BROWSER && typeof window.showDirectoryPicker === "function"));
   $("btnDownload").hidden = !(mode === "done" && S.sorted);
   $("btnSearch").hidden = DEMO || mode !== "done" || !items.length;
   $("btnAlbums").hidden = $("btnSearch").hidden;
@@ -232,7 +237,7 @@ function showDone(celebrateNow) {
   if (celebrateNow) { countUp($("bigN"), items.length, 900); confetti(); } else $("bigN").textContent = fmt(items.length);
   setPill("live", "Sorted");
 }
-function celebrate() { run = "idle"; finishing = false; mode = "done"; setHeader(); renderPanel(); showDone(true); }
+function celebrate() { run = "idle"; finishing = false; mode = "done"; setHeader(); renderPanel(); showDone(true); if (BROWSER && S.storageWarning) toast(S.storageWarning); }
 
 /* ---------- replay (after sorting, for recording) ---------- */
 function replay() {
@@ -358,7 +363,7 @@ function setupCard() {
   if (!pick.source) {
     box.append(el("div", { class: "q" }, el("span", { class: "n" }, "1"), el("div", {},
       el("h2", {}, "Choose your photos"),
-      el("p", {}, "A Google Photos or Apple Photos export, or any folder with photos and videos. Nothing in it gets moved or deleted."))));
+      el("p", {}, BROWSER ? "Choose photos or videos from your device. AI processing happens in this browser." : "A Google Photos or Apple Photos export, or any folder with photos and videos. Nothing in it gets moved or deleted."))));
     const input = el("input", { id: "upload-files", type: "file", multiple: true, hidden: true,
       accept: [...MEDIA_EXTENSIONS].join(","), onchange: () => uploadFiles([...input.files]) });
     const folderInput = el("input", { type: "file", webkitdirectory: true, multiple: true, hidden: true,
@@ -398,7 +403,7 @@ function setupCard() {
   if (!pick.dest) {
     box.append(el("div", { class: "q" }, el("span", { class: "n" }, "2"), el("div", {},
       el("h2", {}, "Where should the sorted copies go?"),
-      el("p", {}, S.hosted ? "Sorted copies are saved on the server for ZIP download." : "Your originals stay where they are. On a Mac the copies take no extra space."))));
+      el("p", {}, BROWSER ? "Download all sorted files as a ZIP after sorting." : S.hosted ? "Sorted copies are saved on the server for ZIP download." : "Your originals stay where they are. On a Mac the copies take no extra space."))));
     const sug = (pk && pk.suggested_dest) || pick.source + " (sorted)";
     box.append(el("div", { class: "acts col" },
       el("button", { class: "mx-btn solid big-btn", onclick: () => choose("dest", sug) }, icon("check"), "Use suggested folder"),
@@ -421,7 +426,7 @@ function setupCard() {
   const est = phaseEstimates(files, bytes, true), total = Object.values(est).reduce((a, b) => a + b, 0);
   box.append(el("div", { class: "start" },
     el("button", { class: "mx-btn solid big-btn wide", onclick: startSorting }, icon("play"), "Start sorting"),
-    el("p", { class: "meta" }, icon("clock"), pk ? ` Usually ${roughly(total)} for ${fmt(files)} files` : " Counting files…")));
+    el("p", { class: "meta" }, icon("clock"), BROWSER ? `${fmt(files)} files · first run downloads CLIP AI` : pk ? ` Usually ${roughly(total)} for ${fmt(files)} files` : " Counting files…")));
 
   // advanced
   box.append(el("button", { class: "adv-toggle", "aria-expanded": pick.advanced, onclick: () => { pick.advanced = !pick.advanced; renderPanel(); } },
@@ -482,6 +487,21 @@ async function pickFolder(key) {
 }
 async function uploadFiles(files) {
   if (!files.length || uploading) return;
+  if (BROWSER) {
+    uploading = "Preparing your photo selection…";
+    renderPanel();
+    try {
+      const result = await BROWSER.addFiles(files);
+      uploading = "";
+      await choose("source", result.source);
+      if (result.skipped) toast(`${result.skipped} unsupported or empty files skipped.`);
+    } catch (error) {
+      uploading = "";
+      renderPanel();
+      toast(error.message);
+    }
+    return;
+  }
   let batch = "", source = "";
   const failures = [];
   for (const [index, file] of files.entries()) {
@@ -563,7 +583,7 @@ function beginRunning() {
 }
 async function pollRun() {
   let s;
-  try { s = await fetch("/api/state", { cache: "no-store" }).then(r => r.json()); } catch (e) { return; }
+  try { s = BROWSER ? await api("/api/state") : await fetch("/api/state", { cache: "no-store" }).then(r => r.json()); } catch (e) { return; }
   S = s;
   const j = S.job;
   if (!runInfo.files) runInfo = { files: S.files || 0, bytes: S.bytes || 0 };
@@ -586,7 +606,7 @@ async function pollRun() {
   }
   if (libraryLoaded && ["label", "apply", "done"].includes(j.phase) && performance.now() - lastLabelsAt > 1200) {
     lastLabelsAt = performance.now();
-    const live = await fetch("/api/labels", { cache: "no-store" }).then(r => r.json()).catch(() => ({}));
+    const live = await (BROWSER ? api("/api/labels") : fetch("/api/labels", { cache: "no-store" }).then(r => r.json())).catch(() => ({}));
     for (const [id, key] of Object.entries(live)) {
       const it = byId[id];
       if (it && !flown.has(it.id) && !queue.includes(it)) { it.cat = key; queue.push(it); }
@@ -613,7 +633,7 @@ function runCard() {
   });
   const pct = j.total ? Math.round(j.done / j.total * 100) : 0;
   return el("div", { class: "run" },
-    el("div", { class: "run-h" }, el("b", {}, failed ? "Something went wrong" : NAMES[j.phase] || "Getting ready"),
+    el("div", { class: "run-h" }, el("b", {}, failed ? "Something went wrong" : j.message || NAMES[j.phase] || (j.phase === "label" ? "CLIP AI is sorting" : "Getting ready")),
       el("span", { class: "num", id: "timer" }, "")),
     el("div", { class: "pbar" }, el("i", { style: `width:${failed ? 100 : pct}%` })),
     el("ol", { class: "phases" }, steps),
@@ -711,7 +731,7 @@ async function saveCorrections(ids, key) {
     fillStatic();
     showDone(false);
     setHeader();
-    toast(`Saved ${fmt(ids.length)} correction(s). The ZIP is updated.`);
+    toast(BROWSER && S.storageWarning ? S.storageWarning : `Saved ${fmt(ids.length)} correction(s). The ZIP is updated.`);
     return true;
   } catch {
     if (started) toast("Connection lost while saving. Refresh to check the result.");
@@ -910,8 +930,8 @@ async function openSmartAlbums() {
 let lbKeys = () => {};
 function lightbox(list, i, readOnly = false) {
   const it = list[i];
-  const full = DEMO ? it.src : `/api/file/${it.id}`;
-  const media = it.kind === "video" && !DEMO ? el("video", { src: full, controls: true, autoplay: true, playsinline: true, poster: it.src }) : el("img", { src: full, alt: it.name });
+  const full = BROWSER ? BROWSER.fullUrl(it.id) : DEMO ? it.src : `/api/file/${it.id}`;
+  const media = it.kind === "video" && !DEMO && !it.unpreviewable ? el("video", { src: full, controls: true, autoplay: true, playsinline: true, poster: it.src }) : el("img", { src: full, alt: it.name });
   const move = el("select", { class: "mx-select", "aria-label": "Move to folder", disabled: savingCorrections, onchange: async e => {
     const key = e.target.value;
     e.target.disabled = true;
@@ -991,6 +1011,28 @@ $("btnFolders").onclick = openFolders;
 $("btnSearch").onclick = openAISearch;
 $("btnAlbums").onclick = openSmartAlbums;
 $("btnOpen").onclick = () => api("/api/open", {}).catch(() => {});
+if (BROWSER) {
+  let exporting = false;
+  async function exportBrowser(kind, button) {
+    if (exporting) return;
+    exporting = true;
+    const previous = button.innerHTML;
+    button.setAttribute("aria-disabled", "true");
+    try {
+      await BROWSER[kind]((done, total) => { button.textContent = `Preparing ${fmt(done)}/${fmt(total)}`; });
+      toast(kind === "download" ? "Sorted ZIP is ready." : "Sorted copies saved.");
+    } catch (error) {
+      if (error.name !== "AbortError") toast(error.message || "Could not export the files.");
+    } finally {
+      button.innerHTML = previous;
+      button.removeAttribute("aria-disabled");
+      exporting = false;
+    }
+  }
+  $("btnOpen").replaceChildren(icon("folder"), "Save sorted folder");
+  $("btnOpen").onclick = () => exportBrowser("saveFolder", $("btnOpen"));
+  $("btnDownload").onclick = event => { event.preventDefault(); return exportBrowser("download", $("btnDownload")); };
+}
 addEventListener("keydown", e => {
   if (e.target.matches("input, textarea, select") || $("overlay").children.length) return;
   if (e.code === "Space" && mode === "done") { e.preventDefault(); replay(); }

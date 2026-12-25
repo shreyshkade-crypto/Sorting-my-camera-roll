@@ -11,3 +11,4 @@ __pycache__/
 deployment-data/
 .vercel/
 vercel-static/
+node_modules/

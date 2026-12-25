@@ -120,16 +120,26 @@ CLIP weights are fetched during the image build and retained in the image so run
 
 Keep personal photos, uploaded media, caches, credentials and virtual environments out of Git. The Docker build context also excludes those files.
 
-### Vercel
+### Vercel (browser-only)
 
-The repository includes a Vercel build configuration. The Python CLIP backend needs a long-running process and persistent storage. Vercel's normal serverless functions have execution and upload size limits, so host the Docker backend on a container host or your own server first.
+Vercel serves the same 3D dashboard as a static application. It runs CLIP through Transformers.js and ONNX Runtime in a browser worker, so an additional Python server, hosting plan, API key, or `PHOTO_SORTER_BACKEND_URL` is unnecessary.
 
-1. Deploy the Dockerfile using the hosted settings above. Use HTTPS and test the backend's `/healthz` endpoint.
-2. Import this repository into Vercel. The included `vercel.json` sets the build command and output folder automatically.
-3. Set `PHOTO_SORTER_BACKEND_URL` in Vercel to the backend's HTTPS origin, such as `https://photos.example.com`. Set `PHOTO_SORTER_ORIGIN` on the backend to the same origin.
-4. Deploy or redeploy the Vercel project. Its URL opens the hosted dashboard directly, so uploads, AI processing, and ZIP downloads use the backend connection.
+1. Import this GitHub repository into Vercel, or redeploy your existing project using the latest commit on `main`.
+2. Leave the build settings from `vercel.json` in place. The install command is `npm ci --ignore-scripts`, the build command is `npm run build`, and the output folder is `vercel-static`.
+3. Open the deployed site over HTTPS. Select photos or a folder and start sorting. The first run downloads the quantized CLIP model from Hugging Face (approximately 154 MB). Subsequent runs can reuse the browser's model cache.
+4. Use AI Search, Smart Albums, category search and bulk corrections on the sorted library. Download the sorted category folders as a ZIP. Supported desktop browsers can also save copies directly to a folder.
 
-The Vercel entry page shows setup instructions until the backend URL is configured. The backend remains password-protected and stores the private library in its persistent volume.
+Selected media and classifications stay on your device. The browser saves the library in IndexedDB when storage allows, and the ZIP can be downloaded even if local storage is full. Browser device memory, file codecs and storage capacity affect performance. A file that the browser cannot decode is placed in a review folder and its original bytes are retained for export. The browser uses a quantized ONNX version of the same CLIP architecture, with the existing category prompts and similarity thresholds.
+
+To build and preview the Vercel version locally:
+
+```sh
+npm ci --ignore-scripts
+npm run build
+python -m http.server 8080 --directory vercel-static
+```
+
+Open `http://127.0.0.1:8080`. The original Python desktop and Docker modes are still available.
 
 ## License
 
