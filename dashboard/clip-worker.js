@@ -2,15 +2,15 @@ import {
   env, AutoTokenizer, AutoProcessor, CLIPTextModelWithProjection,
   CLIPVisionModelWithProjection, RawImage,
 } from "@huggingface/transformers";
+import { MODEL, REVISION } from "./clip-model.js";
 
-const MODEL = "Xenova/clip-vit-base-patch32";
-const REVISION = "6b7c523703ae26e39be4b03774966f8571c7f523";
 env.allowLocalModels = false;
 env.useBrowserCache = true;
 env.backends.onnx.wasm.numThreads = 1;
 env.backends.onnx.wasm.wasmPaths = new URL("./ort/", import.meta.url).href;
 
 let tokenizer, processor, textModel, visionModel;
+let assetsChecked = false;
 const progress = info => self.postMessage({
   progress: info.status === "progress" ? Math.round(info.progress || 0) : null,
   file: info.file || "",
@@ -18,6 +18,17 @@ const progress = info => self.postMessage({
 });
 
 async function loadModels() {
+  if (!assetsChecked) {
+    assetsChecked = true;
+    try {
+      const response = await fetch(new URL("./model-assets.json", import.meta.url));
+      const manifest = await response.json();
+      if (manifest.available && manifest.revision === REVISION) {
+        env.allowLocalModels = true;
+        env.localModelPath = new URL(`./models/${REVISION}/`, import.meta.url).href;
+      }
+    } catch { /* The remote, pinned model remains available if local assets are absent. */ }
+  }
   const options = { device: "wasm", dtype: "q8", revision: REVISION, progress_callback: progress };
   tokenizer ??= await AutoTokenizer.from_pretrained(MODEL, options);
   processor ??= await AutoProcessor.from_pretrained(MODEL, options);

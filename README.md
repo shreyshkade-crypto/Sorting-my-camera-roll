@@ -125,8 +125,8 @@ Keep personal photos, uploaded media, caches, credentials and virtual environmen
 Vercel serves the same 3D dashboard as a static application. It runs CLIP through Transformers.js and ONNX Runtime in a browser worker, so an additional Python server, hosting plan, API key, or `PHOTO_SORTER_BACKEND_URL` is unnecessary.
 
 1. Import this GitHub repository into Vercel, or redeploy your existing project using the latest commit on `main`.
-2. Leave the build settings from `vercel.json` in place. The install command is `npm ci --ignore-scripts`, the build command is `npm run build`, and the output folder is `vercel-static`.
-3. Open the deployed site over HTTPS. Select photos or a folder and start sorting. The first run downloads the quantized CLIP model from Hugging Face (approximately 154 MB). Subsequent runs can reuse the browser's model cache.
+2. Leave the build settings from `vercel.json` in place. The install command is `npm ci --ignore-scripts`, the build command is `npm run build -- --bundle-model`, and the output folder is `vercel-static`.
+3. Open the deployed site over HTTPS. Select photos or a folder and start sorting. The first run downloads the quantized [CLIP model](https://huggingface.co/Xenova/clip-vit-base-patch32) (approximately 154 MB). Vercel builds prepare the pinned model as static CDN assets when available, with a Hugging Face download as a fallback. Subsequent runs can reuse the browser's model cache.
 4. Use AI Search, Smart Albums, category search and bulk corrections on the sorted library. Download the sorted category folders as a ZIP. Supported desktop browsers can also save copies directly to a folder.
 
 Selected media and classifications stay on your device. The browser saves the library in IndexedDB when storage allows, and the ZIP can be downloaded even if local storage is full. Browser device memory, file codecs and storage capacity affect performance. A file that the browser cannot decode is placed in a review folder and its original bytes are retained for export. The browser uses a quantized ONNX version of the same CLIP architecture, with the existing category prompts and similarity thresholds.

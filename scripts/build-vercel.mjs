@@ -1,6 +1,7 @@
 import { mkdir, readFile, writeFile, copyFile, readdir } from "node:fs/promises";
 import { build } from "esbuild";
 import { resolve } from "node:path";
+import { buildModelAssets } from "./model-assets.mjs";
 
 const output = resolve("vercel-static");
 await mkdir(resolve(output, "ort"), { recursive: true });
@@ -32,4 +33,5 @@ const ort = "node_modules/onnxruntime-web/dist";
 for (const name of await readdir(ort)) {
   if (/^ort-wasm.*\.(wasm|mjs)$/.test(name)) await copyFile(`${ort}/${name}`, resolve(output, "ort", name));
 }
+await buildModelAssets(output);
 console.log("Vercel browser dashboard built successfully.");
