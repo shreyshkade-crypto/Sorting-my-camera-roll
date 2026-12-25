@@ -1,0 +1,10 @@
+**
+!Dockerfile
+!requirements.txt
+!categories.json
+!scripts/
+!scripts/*.py
+!dashboard/
+!dashboard/*.html
+!dashboard/*.css
+!dashboard/*.js

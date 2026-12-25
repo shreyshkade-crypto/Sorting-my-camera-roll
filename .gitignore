@@ -1,0 +1,13 @@
+# your photos' data never goes in git
+dashboard/data/
+dashboard/demo/
+dashboard/peek/
+work/
+.env
+.venv/
+__pycache__/
+.DS_Store
+.claude/
+deployment-data/
+.vercel/
+vercel-static/

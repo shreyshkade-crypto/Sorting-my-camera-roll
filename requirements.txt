@@ -1,0 +1,6 @@
+pillow>=10.0
+pillow-heif>=0.16
+imagehash>=4.3
+torch>=2.6
+torchvision
+transformers>=5,<6
