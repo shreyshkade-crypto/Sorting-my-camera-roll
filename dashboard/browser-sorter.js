@@ -45,7 +45,7 @@ class ClipWorker {
     }
     this.pending.clear();
   }
-  call(action, payload) {
+  request(action, payload) {
     if (!this.worker) this.start();
     const id = ++this.sequence;
     return new Promise((resolve, reject) => {
@@ -53,6 +53,21 @@ class ClipWorker {
       this.pending.set(id, { resolve, reject, timer });
       this.worker.postMessage({ id, action, payload });
     });
+  }
+  async call(action, payload) {
+    let last;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try { return await this.request(action, payload); }
+      catch (error) {
+        last = error;
+        const transient = /network|fetch|timeout|too long|load|initialize|initializ|worker/i.test(error.message);
+        if (!transient || attempt === 2) break;
+        this.reset(error);
+        this.progress({ status: "retry", progress: null, file: "" });
+        await new Promise(resolve => setTimeout(resolve, 1000 * (attempt + 1)));
+      }
+    }
+    throw last;
   }
 }
 
@@ -114,6 +129,7 @@ export class BrowserSorter {
       if (this.job.running && info.progress !== null) {
         this.job.message = `Downloading CLIP model · ${info.progress}% (${info.file.split("/").pop()})`;
       }
+      if (this.job.running && info.status === "retry") this.job.message = "Retrying the CLIP model connection…";
     });
     this.ready = this.restore();
   }

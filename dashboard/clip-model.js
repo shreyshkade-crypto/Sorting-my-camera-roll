@@ -1,5 +1,9 @@
 export const MODEL = "Xenova/clip-vit-base-patch32";
 export const REVISION = "6b7c523703ae26e39be4b03774966f8571c7f523";
+export const MODEL_SIZES = {
+  "onnx/text_model_quantized.onnx": 64504507,
+  "onnx/vision_model_quantized.onnx": 89117001,
+};
 
 export const MODEL_FILES = {
   "config.json": "493ef57ff783e42d1530c91b53469b7fdf8db8a9c1408e86998fcb7899a4f495",
