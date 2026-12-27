@@ -119,9 +119,9 @@ function setHeader() {
   $("total").hidden = !items.length || mode === "setup";
   $("total").textContent = fmt(items.length);
   $("btnOpen").hidden = !(mode === "done" && S.sorted) || (S.hosted && !(BROWSER && typeof window.showDirectoryPicker === "function"));
-  $("btnDownload").hidden = !(mode === "done" && S.sorted);
-  $("btnSearch").hidden = DEMO || mode !== "done" || !items.length;
-  $("btnAlbums").hidden = $("btnSearch").hidden;
+  $("btnDownload").hidden = DEMO;
+  $("btnSearch").hidden = DEMO;
+  $("btnAlbums").hidden = DEMO;
   $("btnNew").hidden = mode !== "done";
   $("k-checked-s").textContent = items.length && mode !== "setup" ? size(items.reduce((s, r) => s + r.bytes, 0)) + " in total" : "photos & videos";
   document.body.dataset.mode = mode;
@@ -1008,8 +1008,21 @@ async function init() {
 $("go").onclick = openSort;
 $("btnNew").onclick = newSort;
 $("btnFolders").onclick = openFolders;
-$("btnSearch").onclick = openAISearch;
-$("btnAlbums").onclick = openSmartAlbums;
+function requireSorted(action, needsOutput = false) {
+  if (mode !== "done" || !items.length || (needsOutput && !S.sorted)) {
+    toast(mode === "running" ? "Wait for sorting to finish." : "Upload photos and finish sorting to use this feature.");
+    return;
+  }
+  return action();
+}
+$("btnSearch").onclick = () => requireSorted(openAISearch);
+$("btnAlbums").onclick = () => requireSorted(openSmartAlbums);
+$("btnDownload").onclick = event => {
+  if (mode !== "done" || !items.length || !S.sorted) {
+    event.preventDefault();
+    requireSorted(() => {}, true);
+  }
+};
 $("btnOpen").onclick = () => api("/api/open", {}).catch(() => {});
 if (BROWSER) {
   let exporting = false;
@@ -1031,7 +1044,7 @@ if (BROWSER) {
   }
   $("btnOpen").replaceChildren(icon("folder"), "Save sorted folder");
   $("btnOpen").onclick = () => exportBrowser("saveFolder", $("btnOpen"));
-  $("btnDownload").onclick = event => { event.preventDefault(); return exportBrowser("download", $("btnDownload")); };
+  $("btnDownload").onclick = event => { event.preventDefault(); return requireSorted(() => exportBrowser("download", $("btnDownload")), true); };
 }
 addEventListener("keydown", e => {
   if (e.target.matches("input, textarea, select") || $("overlay").children.length) return;
