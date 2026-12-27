@@ -3,15 +3,16 @@ import {
   CLIPVisionModelWithProjection, RawImage,
 } from "@huggingface/transformers";
 import { MODEL, REVISION } from "./clip-model.js";
-import { cacheModel } from "./model-download.js";
+import { cacheModel, cacheVerifiedAsset } from "./model-download.js";
 
 env.allowLocalModels = false;
 env.useBrowserCache = true;
-env.backends.onnx.wasm.numThreads = 1;
+env.backends.onnx.wasm.numThreads = self.crossOriginIsolated && !new URL(import.meta.url).searchParams.has("singleThread") ? Math.min(4, Math.max(1, Math.floor((navigator.hardwareConcurrency || 2) / 2))) : 1;
 env.backends.onnx.wasm.wasmPaths = new URL("./ort/", import.meta.url).href;
 
 let tokenizer, processor, textModel, visionModel;
 let assetsChecked = false;
+let runtimePrepared = false;
 let stage = "Loading CLIP";
 const progress = info => self.postMessage({
   progress: info.status === "progress" ? Math.round(info.progress || 0) : null,
@@ -19,7 +20,7 @@ const progress = info => self.postMessage({
   status: info.status,
 });
 
-async function loadModels() {
+async function loadModels(action) {
   if (!assetsChecked) {
     assetsChecked = true;
     try {
@@ -31,21 +32,35 @@ async function loadModels() {
       }
     } catch { /* The remote, pinned model remains available if local assets are absent. */ }
   }
+  if (!runtimePrepared) {
+    runtimePrepared = true;
+    if (env.allowLocalModels) {
+      try {
+        const file = "ort-wasm-simd-threaded.jsep.wasm";
+        const url = new URL(`./ort/${file}`, import.meta.url).href;
+        const response = await cacheVerifiedAsset(url, file, 21596019,
+          "c46655e8a94afc45338d4cb2b840475f88e5012d524509916e505079c00bfa39", progress);
+        env.backends.onnx.wasm.wasmBinary = await response.arrayBuffer();
+      } catch { /* ONNX Runtime can fetch its binary normally if range downloads are unavailable. */ }
+    }
+  }
   const options = { device: "wasm", dtype: "q8", revision: REVISION, progress_callback: progress };
-  stage = "Loading CLIP tokenizer";
-  tokenizer ??= await AutoTokenizer.from_pretrained(MODEL, options);
-  stage = "Loading CLIP image processor";
-  processor ??= await AutoProcessor.from_pretrained(MODEL, options);
-  if (!textModel) {
+  if (action === "text" && !textModel) {
+    stage = "Loading CLIP tokenizer";
+    tokenizer ??= await AutoTokenizer.from_pretrained(MODEL, options);
     stage = "Downloading CLIP text model";
     await prepareModel("onnx/text_model_quantized.onnx");
     stage = "Initializing CLIP text model";
+    progress({ status: "initializing", file: "text model" });
     textModel = await CLIPTextModelWithProjection.from_pretrained(MODEL, options);
   }
-  if (!visionModel) {
+  if (action !== "text" && !visionModel) {
+    stage = "Loading CLIP image processor";
+    processor ??= await AutoProcessor.from_pretrained(MODEL, options);
     stage = "Downloading CLIP vision model";
     await prepareModel("onnx/vision_model_quantized.onnx");
     stage = "Initializing CLIP vision model";
+    progress({ status: "initializing", file: "vision model" });
     visionModel = await CLIPVisionModelWithProjection.from_pretrained(MODEL, options);
   }
 }
@@ -75,7 +90,7 @@ function normalizedRows(tensor) {
 
 self.onmessage = async ({ data: { id, action, payload } }) => {
   try {
-    await loadModels();
+    await loadModels(action);
     stage = "Running CLIP";
     let result = true;
     if (action === "text") {

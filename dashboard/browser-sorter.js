@@ -1,6 +1,8 @@
 import defaults from "../categories.json";
+import promptEmbeddings from "./clip-prompts.json";
+import { REVISION } from "./clip-model.js";
 import { extension, mediaKind, makePreview, hashFile, embeddingPixels } from "./browser-media.js";
-import { EXAMPLES, THEMES, dot, normalize, classify, findDuplicates, groupAlbums, exportPaths } from "./browser-algorithms.js";
+import { categoryPrompts, THEMES, dot, normalize, classify, findDuplicates, groupAlbums, exportPaths } from "./browser-algorithms.js";
 
 const now = () => Date.now() / 1000;
 const clone = value => structuredClone(value);
@@ -13,9 +15,12 @@ class ClipWorker {
     this.progress = progress;
     this.sequence = 0;
     this.pending = new Map();
+    this.singleThread = false;
   }
   start() {
-    this.worker = new Worker(new URL("./clip-worker.js", import.meta.url), { type: "module" });
+    const url = new URL("./clip-worker.js", import.meta.url);
+    if (this.singleThread) url.searchParams.set("singleThread", "1");
+    this.worker = new Worker(url, { type: "module" });
     this.worker.onmessage = ({ data }) => {
       if ("progress" in data) {
         for (const request of this.pending.values()) {
@@ -63,6 +68,7 @@ class ClipWorker {
         const transient = /network|fetch|timeout|too long|load|initialize|initializ|worker/i.test(error.message);
         if (!transient || attempt === 2) break;
         this.reset(error);
+        this.singleThread = true;
         this.progress({ status: "retry", progress: null, file: "" });
         await new Promise(resolve => setTimeout(resolve, 1000 * (attempt + 1)));
       }
@@ -129,8 +135,10 @@ export class BrowserSorter {
       if (this.job.running && info.progress !== null) {
         this.job.message = `Downloading CLIP model · ${info.progress}% (${info.file.split("/").pop()})`;
       }
+      if (this.job.running && info.status === "initializing") this.job.message = `Initializing CLIP ${info.file} on your device?`;
       if (this.job.running && info.status === "retry") this.job.message = "Retrying the CLIP model connection…";
     });
+    this.promptVectors = new Map();
     this.ready = this.restore();
   }
   async restore() {
@@ -232,6 +240,18 @@ export class BrowserSorter {
       this.clip.reset(new Error("Restarting CLIP after an error."));
     });
   }
+  async textVectors(prompts) {
+    const key = JSON.stringify(prompts);
+    if (!this.promptVectors.has(key)) {
+      const cached = promptEmbeddings.revision === REVISION && promptEmbeddings.groups.find(group => JSON.stringify(group.prompts) === key);
+      const vectors = cached ? cached.vectors.map(encoded => {
+        const bytes = Uint8Array.from(atob(encoded), character => character.charCodeAt(0));
+        return new Float32Array(bytes.buffer);
+      }) : await this.clip.call("text", prompts);
+      this.promptVectors.set(key, vectors);
+    }
+    return this.promptVectors.get(key);
+  }
   async sort(limit) {
     const same = this.sourceToken === this.pendingToken;
     if (!same) this.overrides = {};
@@ -241,6 +261,7 @@ export class BrowserSorter {
     this.sorted = false;
     this.albumsCache = null;
     this.clearUrls();
+    const previousVectors = new Map(this.records.filter(r => r.vector && r.hash).map(r => [`${r.kind}:${r.hash}`, r.vector]));
     this.records = [];
     this.labels = {};
     this.dupes = [];
@@ -267,7 +288,7 @@ export class BrowserSorter {
     this.dupes = await findDuplicates(this.records, (done, total) => Object.assign(this.job, { done, total }));
     this.records.forEach(record => { delete record.pixels; delete record.phash; });
     this.phase("label", this.records.length);
-    if (this.records.some(r => !r.unpreviewable)) {
+    if (this.records.some(r => !r.unpreviewable && !previousVectors.has(`${r.kind}:${r.hash}`))) {
       this.job.message = "Loading CLIP AI. The first run downloads the model.";
       await this.clip.call("init");
       this.job.message = "";
@@ -277,11 +298,14 @@ export class BrowserSorter {
       const fallback = (choices.find(c => c.review) || choices.at(-1)).key;
       const candidates = choices.filter(c => !c.review);
       const records = this.records.filter(r => r.kind === kind);
-      const prompts = candidates.flatMap(c => [`A ${kind === "photo" ? "photo" : "video frame"} showing ${c.rule || c.label}`,
-        ...(EXAMPLES[c.key] || [c.label, c.rule || c.label])]);
-      const vectors = records.some(r => !r.unpreviewable) && prompts.length ? await this.clip.call("text", prompts) : [];
+      const prompts = categoryPrompts(kind, candidates);
+      const vectors = records.some(r => !r.unpreviewable) && prompts.length ? await this.textVectors(prompts) : [];
       for (const record of records) {
-        if (!record.unpreviewable) record.vector = await this.clip.call("image", await embeddingPixels(record.preview));
+        if (!record.unpreviewable) {
+          const key = `${record.kind}:${record.hash}`;
+          record.vector = previousVectors.get(key) || await this.clip.call("image", await embeddingPixels(record.preview));
+          previousVectors.set(key, record.vector);
+        }
         const override = this.overrides[record.sourceIndex];
         this.labels[record.id] = choices.some(c => c.key === override) ? override : classify(record.vector, candidates, vectors, fallback);
         this.job.done++;
@@ -337,7 +361,7 @@ export class BrowserSorter {
           .filter(r => r.score >= .20).sort((a, b) => b.score - a.score).map(r => r.id), indexed: indexed.length };
       }
       const { groups, ungrouped } = groupAlbums(indexed);
-      const titles = groups.length ? await this.clip.call("text", THEMES.map(theme => `A photo showing ${theme}`)) : [];
+      const titles = groups.length ? await this.textVectors(THEMES.map(theme => `A photo showing ${theme}`)) : [];
       const names = new Map();
       const albums = groups.map(group => {
         const best = titles.map((title, i) => ({ i, score: dot(group.center, title) })).sort((a, b) => b.score - a.score)[0];

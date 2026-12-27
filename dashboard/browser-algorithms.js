@@ -20,6 +20,11 @@ export const THEMES = [
   "Everyday objects", "Abstract images",
 ];
 
+export function categoryPrompts(kind, candidates) {
+  return candidates.flatMap(c => [`A ${kind === "photo" ? "photo" : "video frame"} showing ${c.rule || c.label}`,
+    ...(EXAMPLES[c.key] || [c.label, c.rule || c.label])]);
+}
+
 export function dot(a, b) {
   let sum = 0;
   for (let i = 0; i < a.length; i++) sum += a[i] * b[i];

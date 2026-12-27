@@ -44,10 +44,14 @@ async function downloadRange(url, start, end, total) {
 // Small independent ranges allow a failed segment to be downloaded again.
 export async function cacheModel(url, file, progress) {
   const expected = MODEL_SIZES[file], checksum = MODEL_FILES[file];
+  return cacheVerifiedAsset(url, file, expected, checksum, progress);
+}
+
+export async function cacheVerifiedAsset(url, file, expected, checksum, progress) {
   const cache = await caches.open("transformers-cache");
   const existing = await cache.match(url);
   if (existing && Number(existing.headers.get("Content-Length")) === expected) {
-    if (await digestResponse(existing).catch(() => "") === checksum) return;
+    if (await digestResponse(existing).catch(() => "") === checksum) return cache.match(url);
   }
   if (existing) await cache.delete(url);
   const parts = [], hash = await createSHA256();
@@ -68,7 +72,9 @@ export async function cacheModel(url, file, progress) {
   }
   if (loaded !== expected || hash.digest("hex") !== checksum) throw new Error("CLIP model checksum mismatch.");
   const body = new Blob(parts, { type: "application/octet-stream" });
-  await cache.put(url, new Response(body, {
+  const response = new Response(body, {
     headers: { "Content-Type": body.type, "Content-Length": String(expected) },
-  }));
+  });
+  await cache.put(url, response);
+  return cache.match(url);
 }
