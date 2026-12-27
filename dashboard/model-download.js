@@ -1,7 +1,8 @@
 import { createSHA256 } from "hash-wasm";
 import { MODEL_FILES, MODEL_SIZES } from "./clip-model.js";
 
-const CHUNK_SIZE = 4 * 1024 ** 2;
+const CHUNK_SIZE = 2 * 1024 ** 2;
+const DOWNLOAD_WORKERS = 4;
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 async function digestResponse(response) {
@@ -19,10 +20,12 @@ async function digestResponse(response) {
 async function downloadRange(url, start, end, total) {
   let error;
   for (let attempt = 0; attempt < 3; attempt++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 45000);
     try {
       const response = await fetch(url, {
         headers: { Range: `bytes=${start}-${end}` },
-        signal: AbortSignal.timeout(180000),
+        signal: controller.signal,
         cache: "no-store",
       });
       if (response.status !== 206 || response.headers.get("Content-Range") !== `bytes ${start}-${end}/${total}`) {
@@ -35,7 +38,7 @@ async function downloadRange(url, start, end, total) {
     } catch (failure) {
       error = failure;
       if (attempt < 2) await pause(500 * (attempt + 1));
-    }
+    } finally { clearTimeout(timer); }
   }
   throw error;
 }
@@ -60,16 +63,22 @@ export async function cacheVerifiedAsset(url, file, expected, checksum, progress
     const start = index * CHUNK_SIZE;
     return [start, Math.min(start + CHUNK_SIZE, expected) - 1];
   });
-  for (let offset = 0; offset < ranges.length; offset += 3) {
-    const chunks = await Promise.all(ranges.slice(offset, offset + 3).map(([start, end]) =>
-      downloadRange(url, start, end, expected)));
-    for (const bytes of chunks) {
-      hash.update(bytes);
-      parts.push(bytes);
-      loaded += bytes.length;
+  let next = 0, failure;
+  async function downloadChunks() {
+    while (!failure && next < ranges.length) {
+      const index = next++;
+      const [start, end] = ranges[index];
+      try {
+        const bytes = await downloadRange(url, start, end, expected);
+        parts[index] = bytes;
+        loaded += bytes.length;
+        progress({ status: "progress", file, progress: loaded / expected * 100 });
+      } catch (error) { failure = error; }
     }
-    progress({ status: "progress", file, progress: loaded / expected * 100 });
   }
+  await Promise.all(Array.from({ length: Math.min(DOWNLOAD_WORKERS, ranges.length) }, downloadChunks));
+  if (failure) throw failure;
+  for (const bytes of parts) hash.update(bytes);
   if (loaded !== expected || hash.digest("hex") !== checksum) throw new Error("CLIP model checksum mismatch.");
   const body = new Blob(parts, { type: "application/octet-stream" });
   const response = new Response(body, {
